@@ -897,12 +897,54 @@
     return `${d.getDate()} ${MONTHS[d.getMonth()]}, ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
   }
 
+  // ---------------------------------------------------------------------------
+  // Move to new window (2.1)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Which of the requested tabs can move, in the order asked. Pinned tabs stay (Safari shows them
+   * in every window); tabs that are gone are counted. Private and normal tabs can't share a window,
+   * so they're split. Returns { normal: [ids], private: [ids], pinned, gone }.
+   */
+  function movePlan(tabs, ids) {
+    const live = new Map((tabs || []).filter(Boolean).map((t) => [t.id, t]));
+    const out = { normal: [], private: [], pinned: 0, gone: 0 };
+    const seen = new Set();
+    for (const id of ids || []) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const t = live.get(id);
+      if (!t) { out.gone++; continue; }
+      if (t.pinned) { out.pinned++; continue; }
+      (t.incognito ? out.private : out.normal).push(id);
+    }
+    return out;
+  }
+
+  /** Toast text for a moveTabs result. */
+  function moveLine(r) {
+    const n = (k) => (r && Number(r[k])) || 0;
+    const pl = (c, w) => `${c} ${w}${c === 1 ? '' : 's'}`;
+    const together = n('moved') + n('reopened');
+    const parts = [];
+    if (together) parts.push(`Moved ${pl(together, 'tab')} to a new window.`);
+    if (n('reopened')) parts.push(`${n('reopened') === 1 ? '1 of them was' : `${n('reopened')} of them were`} reopened there because Safari wouldn't move ${n('reopened') === 1 ? 'it' : 'them'} (${n('reopened') === 1 ? 'it' : 'they'} reloaded).`);
+    if (n('private')) parts.push(`${pl(n('private'), 'private tab')} moved to ${together ? 'a separate' : 'a new'} private window.`);
+    if (!together && !n('private')) parts.push('Nothing was moved.');
+    if (n('failed')) parts.push(`${pl(n('failed'), 'tab')} couldn't be moved and stayed where ${n('failed') === 1 ? 'it was' : 'they were'}.`);
+    if (n('privateLeft')) parts.push(`${pl(n('privateLeft'), 'private tab')} stayed put (Safari wouldn't move ${n('privateLeft') === 1 ? 'it' : 'them'}).`);
+    if (n('pinned')) parts.push(`${pl(n('pinned'), 'pinned tab')} stayed (pinned tabs show in every window).`);
+    if (n('gone')) parts.push(`${pl(n('gone'), 'tab')} had already closed.`);
+    return parts.join(' ');
+  }
+
   const TT = {
     registrableDomain, domainGroup, autoLabel, dedupeKeys,
     parseOutline, compileOutline, classify, describeTab, buildGroups, buildTree,
     hue, ago, fmtBytes, usageLine, freedLine, DEFAULT_OUTLINE,
     normSite, outlineToModel, modelToOutline, cleanFolderName, cleanGroupName, org, siteForHost, siteLabel,
-    sessionName, uniqueSessionName, buildSession, staleTabs, STALE_DAYS, applyAges, whenText
+    sessionName, uniqueSessionName, buildSession, staleTabs, STALE_DAYS, applyAges, whenText,
+    movePlan, moveLine
   };
   root.TT = TT;
   if (typeof module !== 'undefined' && module.exports) module.exports = TT;

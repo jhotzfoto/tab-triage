@@ -242,6 +242,18 @@ async function unit() {
       'Safari freed 1.5 GB after reloading 3 tabs (21.0 GB → 19.5 GB)');
   });
 
+  await test('move plan: order kept, private split off, pinned stay, gone counted; result text', () => {
+    const tabs = [
+      { id: 1, url: 'https://www.amazon.ca/a' }, { id: 2, url: 'https://www.amazon.ca/b', pinned: true },
+      { id: 3, url: 'https://www.amazon.ca/c', incognito: true }, { id: 4, url: 'https://www.amazon.ca/d' }
+    ];
+    assert.strictEqual(JSON.stringify(TT.movePlan(tabs, [4, 1, 2, 3, 9, 4])), JSON.stringify({ normal: [4, 1], private: [3], pinned: 1, gone: 1 }));
+    assert.strictEqual(TT.moveLine({ moved: 5 }), 'Moved 5 tabs to a new window.');
+    assert.strictEqual(TT.moveLine({ moved: 2, reopened: 1, private: 1, pinned: 1 }),
+      'Moved 3 tabs to a new window. 1 of them was reopened there because Safari wouldn\'t move it (it reloaded). 1 private tab moved to a separate private window. 1 pinned tab stayed (pinned tabs show in every window).');
+    assert.strictEqual(TT.moveLine({ failed: 2, privateLeft: 1 }),
+      'Nothing was moved. 2 tabs couldn\'t be moved and stayed where they were. 1 private tab stayed put (Safari wouldn\'t move it).');
+  });
   await test('buildTree: folders by size, Unsorted then Other last, dup counts, sort modes', () => {
     const recs = [
       { id: 1, url: 'https://github.com/a', windowId: 1, index: 3 },
@@ -275,6 +287,11 @@ function makeSafari(initialTabs) {
   const windowsCreated = [];
   const calls = { tabsUpdate: [], windowsUpdate: [], reload: [], remove: [] };
   let failCreate = null; // url => true makes windows.create / tabs.create reject for that URL
+  // How Safari handles moving tabs: 'native' (windows.create({ tabId }) and tabs.move work),
+  // 'ignore' (windows.create ignores tabId and opens a blank window; tabs.move rejects).
+  let moveMode = 'native';
+  const winPrivate = new Map(); // windowId -> private, for windows the mock created
+  const moveCalls = [];
   const ev = () => { const ls = []; return { addListener: (f) => ls.push(f), fire: (...a) => ls.forEach((f) => f(...a)) }; };
   const events = { activated: ev(), updated: ev(), created: ev(), removed: ev(), focus: ev(), startup: ev() };
   // Stand-in for the app's native usage handler (04_Build_Tools/native).
@@ -338,19 +355,52 @@ function makeSafari(initialTabs) {
         calls.reload.push([id, Date.now()]);
         if (native.onReload) native.onReload(id);
       },
-      async create({ windowId, url }) { if (failCreate && failCreate(url)) throw new Error('blocked: ' + url); const t = { id: nextTab++, windowId, index: 99, url, title: url }; tabs.push(t); return clone(t); },
+      async create({ windowId, url }) { if (failCreate && failCreate(url)) throw new Error('blocked: ' + url); const t = { id: nextTab++, windowId, index: Math.max(-1, ...tabs.filter((x) => x.windowId === windowId).map((x) => x.index)) + 1, url, title: url }; tabs.push(t); return clone(t); },
+      async move(ids, { windowId, index }) {
+        const list = Array.isArray(ids) ? ids : [ids];
+        moveCalls.push([list.slice(), windowId, index]);
+        if (moveMode !== 'native') throw new Error('tabs.move is not supported');
+        for (const id of list) {
+          const t = tabs.find((x) => x.id === id);
+          if (!t) throw new Error('No tab with id: ' + id);
+          if (winPrivate.has(windowId) && winPrivate.get(windowId) !== !!t.incognito) throw new Error('Tabs can only move between windows of the same kind');
+        }
+        for (const id of list) {
+          const t = tabs.find((x) => x.id === id);
+          t.windowId = windowId;
+          t.index = Math.max(-1, ...tabs.filter((x) => x.windowId === windowId && x !== t).map((x) => x.index)) + 1;
+        }
+        return clone(list.map((id) => tabs.find((x) => x.id === id)));
+      },
       async get(id) { const t = tabs.find((x) => x.id === id); if (!t) throw new Error('No tab with id: ' + id); return clone(t); },
       async update(id, props) { calls.tabsUpdate.push([id, props]); }
     },
     windows: {
-      async create({ url }) { if (failCreate && failCreate(url)) throw new Error('blocked: ' + url); const w = { id: nextWin++ }; windowsCreated.push({ id: w.id, first: url }); tabs.push({ id: nextTab++, windowId: w.id, index: 0, url, title: url }); return w; },
+      async create({ url, tabId }) {
+        if (tabId != null && moveMode === 'native') {
+          const t = tabs.find((x) => x.id === tabId);
+          if (!t) throw new Error('No tab with id: ' + tabId);
+          const w = { id: nextWin++ };
+          winPrivate.set(w.id, !!t.incognito);
+          windowsCreated.push({ id: w.id, first: t.url, tabId });
+          t.windowId = w.id; t.index = 0;
+          return w;
+        }
+        if (tabId != null) url = ''; // Safari ignoring tabId: a blank start page
+        if (failCreate && failCreate(url)) throw new Error('blocked: ' + url);
+        const w = { id: nextWin++ };
+        winPrivate.set(w.id, false);
+        windowsCreated.push({ id: w.id, first: url });
+        tabs.push({ id: nextTab++, windowId: w.id, index: 0, url, title: url });
+        return w;
+      },
       async update(id, props) { calls.windowsUpdate.push([id, props]); },
       onFocusChanged: events.focus
     },
     permissions: { async request() { return true; } }
   };
   const fireInstalled = async (reason) => { for (const f of installed) f({ reason }); await new Promise((r) => setTimeout(r, 20)); };
-  return { api, store, calls, native, fireInstalled, getTabs: () => tabs, windowsCreated, killTab: (id) => { tabs = tabs.filter((t) => t.id !== id); }, setFailCreate: (f) => { failCreate = f; }, events };
+  return { api, store, calls, native, fireInstalled, getTabs: () => tabs, windowsCreated, killTab: (id) => { tabs = tabs.filter((t) => t.id !== id); }, setFailCreate: (f) => { failCreate = f; }, setMoveMode: (m) => { moveMode = m; }, moveCalls, events };
 }
 
 function makeTabs() {
@@ -1154,6 +1204,134 @@ async function memory() {
   for (const d of doms) d.window.close();
 }
 
+async function moves() {
+  console.log('Move to new window (jsdom + mocked Safari API)');
+  const grouping = fs.readFileSync(path.join(EXT, 'lib', 'grouping.js'), 'utf8');
+  const bgCode = fs.readFileSync(path.join(EXT, 'background.js'), 'utf8');
+  const popCode = fs.readFileSync(path.join(EXT, 'popup.js'), 'utf8');
+  const html = fs.readFileSync(path.join(EXT, 'popup.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '');
+  const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+  const settle = async () => { for (let i = 0; i < 12; i++) await tick(4); };
+  // Josh's case: Amazon, Reddit, Google and others mixed across two windows.
+  const mixed = () => [
+    { id: 1, windowId: 1, index: 0, url: 'https://www.amazon.ca/dp/A1', title: 'Amazon 1', active: true },
+    { id: 2, windowId: 1, index: 1, url: 'https://www.reddit.com/r/photography', title: 'Reddit 1' },
+    { id: 3, windowId: 1, index: 2, url: 'https://www.amazon.ca/dp/A2', title: 'Amazon 2' },
+    { id: 4, windowId: 1, index: 3, url: 'https://www.google.com/search?q=softbox', title: 'Google' },
+    { id: 5, windowId: 1, index: 4, url: 'https://www.tradingview.com/chart/', title: 'TV', pinned: true },
+    { id: 6, windowId: 2, index: 0, url: 'https://www.amazon.ca/gp/cart', title: 'Amazon cart', active: true },
+    { id: 7, windowId: 2, index: 1, url: 'https://www.reddit.com/r/skateboarding', title: 'Reddit 2' },
+    { id: 8, windowId: 3, index: 0, url: 'https://www.amazon.ca/dp/P1', title: 'Amazon private', incognito: true, active: true }
+  ];
+  const doms = [];
+  async function setup(tabs, mode) {
+    const safari = makeSafari(tabs);
+    safari.setMoveMode(mode);
+    const bg = new JSDOM('<!doctype html><html><body></body></html>', { runScripts: 'outside-only' });
+    bg.window.browser = safari.api;
+    bg.window.eval(grouping);
+    bg.window.eval(bgCode);
+    doms.push(bg);
+    await safari.fireInstalled('install');
+    const dom = new JSDOM(html, { runScripts: 'outside-only', url: 'safari-web-extension://tabtriage/popup.html', pretendToBeVisual: true });
+    dom.window.browser = safari.api;
+    dom.window.close = () => {};
+    dom.window.eval(grouping);
+    dom.window.eval(popCode);
+    doms.push(dom);
+    await settle();
+    const d = dom.window.document;
+    const q = (sel) => d.querySelector(sel);
+    const qa = (sel) => [...d.querySelectorAll(sel)];
+    const group = (label) => qa('section.group').find((x) => x.querySelector('.glabel').textContent === label);
+    const folder = (label) => qa('section.folder').find((x) => x.querySelector('.flabel').textContent === label);
+    const tickGroup = (label) => {
+      const fl = qa('section.folder').find((f) => [...f.querySelectorAll('.glabel')].some((g) => g.textContent === label))
+        || qa('section.folder').find((f) => !f.classList.contains('open'));
+      if (fl && !fl.classList.contains('open')) fl.querySelector('.fhead .chev').click();
+      let g = group(label);
+      if (!g) {
+        for (const f of qa('section.folder')) if (!f.classList.contains('open')) f.querySelector('.fhead .chev').click();
+        g = group(label);
+      }
+      assert.ok(g, 'group ' + label + ' found; groups: ' + qa('.glabel').map((x) => x.textContent).join(', '));
+      if (!g.classList.contains('open') && g.querySelector('.ghead .chev')) g.querySelector('.ghead .chev').click();
+      group(label).querySelector('.gcheck').click();
+    };
+    return { safari, q, qa, tickGroup, folder };
+  }
+  const byWin = (safari, winId) => safari.getTabs().filter((t) => t.windowId === winId).sort((a, b) => a.index - b.index).map((t) => t.id);
+
+  await test('Move: button off with nothing ticked; ticking Amazon labels it "Move N to new window"', async () => {
+    const M = await setup(mixed(), 'native');
+    assert.strictEqual(M.q('#btn-move').disabled, true);
+    assert.strictEqual(M.q('#btn-move').textContent, 'New window');
+    M.tickGroup('Amazon');
+    assert.strictEqual(M.q('#btn-move').disabled, false);
+    assert.strictEqual(M.q('#btn-move').textContent, 'Move 4 to new window');
+  });
+
+  await test('Move (Safari moves tabs): Amazon tabs from both windows into one new window in list order, private into its own, nothing closed or reloaded, new window focused', async () => {
+    const M = await setup(mixed(), 'native');
+    M.tickGroup('Amazon');
+    const keysBefore = Object.keys(M.safari.store).sort().join();
+    M.q('#btn-move').click();
+    await settle();
+    const wins = M.safari.windowsCreated;
+    assert.strictEqual(wins.length, 2, 'one normal + one private window');
+    const normal = byWin(M.safari, wins[0].id);
+    assert.strictEqual(JSON.stringify(normal.slice().sort()), JSON.stringify([1, 3, 6]));
+    assert.strictEqual(JSON.stringify(byWin(M.safari, wins[1].id)), JSON.stringify([8]));
+    assert.strictEqual(M.safari.calls.remove.length, 0, 'nothing closed');
+    assert.strictEqual(M.safari.calls.reload.length, 0, 'nothing reloaded');
+    assert.strictEqual(M.safari.getTabs().length, 8);
+    assert.strictEqual(JSON.stringify(byWin(M.safari, 1)), JSON.stringify([2, 4, 5]), 'Reddit, Google and the pinned tab stay');
+    assert.strictEqual(JSON.stringify(M.safari.calls.windowsUpdate.at(-1)), JSON.stringify([wins[0].id, { focused: true }]));
+    assert.strictEqual(M.q('#toast').textContent, 'Moved 3 tabs to a new window. 1 private tab moved to a separate private window.');
+    assert.strictEqual(M.q('#selcount').textContent, '0 selected');
+    assert.strictEqual(Object.keys(M.safari.store).sort().join(), keysBefore, 'the move stores nothing');
+  });
+
+  await test('Move keeps the order the list shows: whole sites together, even when ticked across groups', async () => {
+    const M = await setup(mixed(), 'native');
+    M.tickGroup('Reddit');
+    M.tickGroup('Amazon');
+    M.q('#btn-move').click();
+    await settle();
+    const ids = byWin(M.safari, M.safari.windowsCreated[0].id);
+    const site = (id) => (M.safari.getTabs().find((t) => t.id === id).url.includes('amazon') ? 'a' : 'r');
+    const seq = ids.map(site).join('');
+    assert.ok(seq === 'aaarr' || seq === 'rraaa', 'sites not interleaved: ' + seq);
+    assert.strictEqual(M.safari.windowsCreated.length, 2);
+  });
+
+  await test("Move (Safari won't move tabs): web pages reopen in the new window, originals close, the blank start page goes, private stays put", async () => {
+    const M = await setup(mixed(), 'ignore');
+    M.tickGroup('Amazon');
+    M.q('#btn-move').click();
+    await settle();
+    const w = M.safari.windowsCreated[0];
+    const urls = M.safari.getTabs().filter((t) => t.windowId === w.id).map((t) => t.url).sort();
+    assert.strictEqual(JSON.stringify(urls), JSON.stringify(['https://www.amazon.ca/dp/A1', 'https://www.amazon.ca/dp/A2', 'https://www.amazon.ca/gp/cart']));
+    assert.ok(![1, 3, 6].some((id) => M.safari.getTabs().some((t) => t.id === id)), 'originals closed after reopening');
+    assert.ok(M.safari.getTabs().some((t) => t.id === 8 && t.windowId === 3), 'private tab untouched');
+    assert.strictEqual(M.safari.getTabs().length, 8 - 3 + 3);
+    assert.strictEqual(M.q('#toast').textContent,
+      "Moved 3 tabs to a new window. 3 of them were reopened there because Safari wouldn't move them (they reloaded). 1 private tab stayed put (Safari wouldn't move it).");
+  });
+
+  await test('Move via the background: pinned and already-closed tabs are skipped and counted', async () => {
+    const M = await setup(mixed(), 'native');
+    const res = await M.safari.api.runtime.sendMessage({ type: 'moveTabs', ids: [5, 2, 99, 7] });
+    assert.strictEqual(res.ok, true);
+    assert.strictEqual(JSON.stringify([res.moved, res.pinned, res.gone, res.windows]), JSON.stringify([2, 1, 1, 1]));
+    assert.strictEqual(JSON.stringify(byWin(M.safari, M.safari.windowsCreated[0].id)), JSON.stringify([2, 7]));
+    assert.ok(M.safari.getTabs().some((t) => t.id === 5 && t.windowId === 1));
+  });
+
+  for (const d of doms) d.window.close();
+}
+
 (async () => {
   try {
     await unit();
@@ -1161,6 +1339,7 @@ async function memory() {
     await organizer();
     await sessions();
     await memory();
+    await moves();
     console.log(`\n${passed} passed`);
     process.exit(0);
   } catch (e) {

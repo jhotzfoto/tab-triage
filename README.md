@@ -28,6 +28,7 @@
 - **Finds duplicates.** **Select dupes** picks every blank tab and every extra copy of the same page.
 - **Saves sessions.** One click saves every open tab, window by window. Restore all of it, one window, or one page later.
 - **Frees memory.** **Refresh stale** reloads tabs you haven't looked at in days (long-open tabs keep growing; reloading shrinks them). **Reset tabs** gives every tab a fresh start without quitting Safari.
+- **Moves tabs into their own window.** Tick every Amazon tab, press **Move to new window**, and they sit together in one window instead of mixed in with everything else.
 - **Shows usage.** Safari's memory and CPU, and what a close or reload freed.
 - **Private by design.** Nothing leaves your Mac. Private tabs are never saved anywhere, not even for Undo. Pinned tabs can't be closed by accident.
 

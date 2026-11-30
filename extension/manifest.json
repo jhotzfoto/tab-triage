@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tab Triage",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Every open Safari tab, sorted into folders by site. Check, close in one action, undo for a minute. Save and restore sessions.",
   "icons": {
     "48": "icons/icon-48.png",

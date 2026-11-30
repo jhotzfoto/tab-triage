@@ -21,6 +21,10 @@
  *   { type: 'tabAges' }                     -> { ages: { [tabId]: ms }, since }  (Tab Triage's own record of
  *                                                         when each tab was last viewed or loaded; Safari
  *                                                         doesn't give extensions tabs.Tab.lastAccessed)
+ *   { type: 'moveTabs', ids }              -> { moved, reopened, failed, private, privateLeft, pinned, gone, windows }
+ *                                              (Move to new window: the tabs, in the order given, into one new
+ *                                              window; private ones into a separate one. Native move first;
+ *                                              Safari refusing -> web pages reopen there and the originals close)
  *   { type: 'resetTabs' }                   -> { name, closed, closeFailed, restored, failed, skipped, kept, error }
  *                                              (Reset tabs: save a session, close every non-pinned tab,
  *                                              reopen the session; also left in storage.local.lastReset
@@ -66,6 +70,7 @@ const HANDLERS = {
   deleteSession: handleDeleteSession,
   reloadTabs: handleReloadTabs,
   resetTabs: handleResetTabs,
+  moveTabs: handleMoveTabs,
   tabAges: handleTabAges
 };
 // Slow and storage-free (usage samples CPU for a second; reloads are staggered): kept out of the
@@ -476,6 +481,98 @@ if (api.windows && api.windows.onFocusChanged) {
     if (typeof windowId !== 'number' || windowId < 0) return;
     api.tabs.query({ active: true, windowId }).then((tabs) => tabs.forEach(markUsed), () => {});
   });
+}
+
+// ---------------------------------------------------------------------------
+// Move to new window
+// ---------------------------------------------------------------------------
+
+const isWeb = (url) => /^https?:\/\//i.test(url || '');
+
+/**
+ * Move the given tabs, in that order, into one new window; private ones into their own.
+ * Pinned tabs stay. Runs here because focusing the new window dismisses the popup.
+ */
+async function handleMoveTabs(msg) {
+  const ids = Array.isArray(msg.ids) ? msg.ids.filter((id) => Number.isInteger(id)) : [];
+  const live = await api.tabs.query({});
+  const plan = globalThis.TT.movePlan(live, ids);
+  const byId = new Map(live.map((t) => [t.id, t]));
+  const res = { moved: 0, reopened: 0, failed: 0, private: 0, privateLeft: 0, pinned: plan.pinned, gone: plan.gone, windows: 0 };
+  let focus = null;
+  if (plan.normal.length) {
+    const r = await moveIntoNewWindow(plan.normal, byId, true);
+    res.moved += r.moved; res.reopened += r.reopened; res.failed += r.failed;
+    if (r.windowId != null) { res.windows++; focus = r.windowId; }
+  }
+  if (plan.private.length) {
+    // Never reopened by URL: that would need a private window made from scratch.
+    const r = await moveIntoNewWindow(plan.private, byId, false);
+    res.private += r.moved; res.privateLeft += r.failed;
+    if (r.windowId != null) { res.windows++; if (focus == null) focus = r.windowId; }
+  }
+  if (focus != null) { try { await api.windows.update(focus, { focused: true }); } catch (e) { /* moved anyway */ } }
+  return res;
+}
+
+/**
+ * 1. windows.create({ tabId }) with the first tab: Safari moves the live page (state, history,
+ *    private mode kept). If Safari ignores tabId, the window it opens is used as the target anyway.
+ * 2. tabs.move the rest to its end in one call, then one by one for any that didn't arrive.
+ * 3. Still not there (allowReopen, web pages only): open the URL in the new window, then close the original.
+ * Leftover tabs Safari put in the new window (a blank start page) are closed at the end.
+ */
+async function moveIntoNewWindow(ids, byId, allowReopen) {
+  const out = { moved: 0, reopened: 0, failed: 0, windowId: null };
+  const created = new Set();
+  const here = async (winId) => new Set((await api.tabs.query({ windowId: winId })).map((t) => t.id));
+
+  let win = null;
+  try { win = await api.windows.create({ tabId: ids[0], focused: false }); } catch (e) { win = null; }
+  if (!win && allowReopen) {
+    const first = ids.find((id) => isWeb((byId.get(id) || {}).url));
+    if (first != null) {
+      try { win = await api.windows.create({ url: byId.get(first).url, focused: false }); } catch (e) { win = null; }
+      if (win) {
+        for (const t of await api.tabs.query({ windowId: win.id })) created.add(t.id);
+        await removeTabs([first]); // if it won't close, the page is just open twice
+        out.reopened++;
+        ids = ids.filter((id) => id !== first);
+      }
+    }
+  }
+  if (!win) { out.failed += ids.length; return out; }
+  out.windowId = win.id;
+
+  let inWin = await here(win.id);
+  let rest = ids.filter((id) => !inWin.has(id));
+  if (rest.length) {
+    try { await api.tabs.move(rest, { windowId: win.id, index: -1 }); } catch (e) { /* one by one below */ }
+    inWin = await here(win.id);
+    const left = rest.filter((id) => !inWin.has(id));
+    for (const id of left) {
+      try { await api.tabs.move(id, { windowId: win.id, index: -1 }); } catch (e) { /* reopen below */ }
+    }
+    if (left.length) inWin = await here(win.id);
+  }
+  out.moved = ids.filter((id) => inWin.has(id)).length;
+
+  for (const id of ids.filter((x) => !inWin.has(x))) {
+    const url = (byId.get(id) || {}).url;
+    if (!allowReopen || !isWeb(url)) { out.failed++; continue; }
+    let t = null;
+    try { t = await api.tabs.create({ windowId: win.id, url, active: false }); } catch (e) { t = null; }
+    if (!t) { out.failed++; continue; }
+    created.add(t.id);
+    out.reopened++;
+    await removeTabs([id]); // if it won't close, the page is just open twice
+  }
+
+  // Anything else in the new window is what Safari put there itself (start page when tabId was ignored).
+  const extras = [...(await here(win.id))].filter((id) => !ids.includes(id) && !created.has(id));
+  if (extras.length) await removeTabs(extras);
+  if (!out.moved && !out.reopened) out.windowId = null; // nothing arrived: that window closed with its last tab
+  return out;
 }
 
 /** Bring a tab to the front. Runs here because focusing a window dismisses the popup. */

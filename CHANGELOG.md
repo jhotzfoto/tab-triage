@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.0
+
+- **Move to new window:** tick tabs (or a whole site group) and move them into one new window together, in the list's order. Private tabs get their own private window; pinned tabs stay.
+- **Check for updates** link in the app window: opens the newest release on GitHub. The app itself still never connects to the internet.
+
 ## 2.0.0 (first public release)
 
 - **Runs on any Mac:** one universal app for Apple Silicon and Intel, macOS 11 Big Sur and later, Safari 15.4 and later.

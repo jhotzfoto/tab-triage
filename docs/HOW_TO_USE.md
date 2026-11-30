@@ -11,6 +11,7 @@ Tabs are sorted **Folder ▸ Group ▸ Tabs**: e.g. Shopping ▸ Amazon ▸ your
 | Go to a tab | Double-click its row, or ↗ at the end of the row. Switches Safari to that tab and window; your ticks stay as they were. |
 | Select a whole folder or group | Its header checkbox. While filtering, only the visible matches. Pinned tabs never. |
 | Close selected | **Close N** or ⌘⌫. Always confirms. The list jumps back to the top afterwards. |
+| Move to a new window | Tick tabs (or a whole group, e.g. Amazon), press **Move N to new window**. They go into one new window in the list's order, so each site stays together. Pages aren't reloaded when Safari lets the extension move them. Private tabs go to their own private window; pinned tabs stay. No confirm (nothing closes). No undo: drag tabs back, or tick and move again. |
 | Close a whole folder or group | ✕ on its header (appears on hover). Confirms. |
 | Undo | **Undo** in the footer or ⌘Z. Each close gets its own 1-minute window; repeat to walk back. |
 | Select duplicates | **Select dupes**: every blank tab, plus all but one copy of each exact duplicate (keeps a pinned copy, then the active tab, then the first) |
@@ -98,6 +99,7 @@ Download the new version and run `Build_and_Install.command` again (or replace t
 - Private tabs closed here are permanent. Nothing about them is saved anywhere.
 - Undo reopens the URL. Page history, scroll position and form contents are gone.
 - Pinned tabs can't be closed from Tab Triage.
+- Move to new window: if Safari refuses to move a tab, its web page reopens in the new window and the original closes (it reloads; form text is lost). Private tabs are never reopened that way; they stay where they were.
 - Favicons and "last used" ages appear only if Safari exposes them; otherwise letter icons and no age.
 - Tabs in inactive Safari Tab Groups or other Profiles may not appear. Untested.
 - Usage is Safari-wide. When Safari is part of macOS itself rather than installed separately, its web processes are shared with other apps (Mail and others), and the numbers include them.

@@ -6,7 +6,7 @@
  *
  * Flow: one tabs.query({}) snapshot -> TT.describeTab -> TT.buildTree -> render.
  * No polling. The snapshot refreshes only on Refresh, after a close, or after an undo.
- * Close, undo and go-to-tab run in background.js so they complete even if Safari
+ * Close, undo, move-to-window and go-to-tab run in background.js so they complete even if Safari
  * dismisses the popup mid-action.
  */
 'use strict';
@@ -308,6 +308,9 @@ function renderFooter() {
   btn.disabled = n === 0 || S.busy;
   btn.textContent = n ? `Close ${n}` : 'Close';
   $('#btn-clear').disabled = n === 0;
+  const mv = $('#btn-move');
+  mv.disabled = n === 0 || S.busy;
+  mv.textContent = n ? `Move ${n} to new window` : 'New window';
 }
 
 function renderToggles() {
@@ -606,6 +609,40 @@ function closeSelected() {
     ? [...S.selected].filter((id) => { const r = S.byId.get(id); return r && !matches(r); }).length
     : 0;
   return requestClose([...S.selected], null, hiddenN);
+}
+
+/** Selected tab ids in the order the list shows them (folder > group > tab), so sites stay together. */
+function selectedInOrder() {
+  const out = [];
+  const seen = new Set();
+  for (const f of S.folders) for (const g of f.groups) for (const r of g.tabs) {
+    if (S.selected.has(r.id) && !seen.has(r.id)) { seen.add(r.id); out.push(r.id); }
+  }
+  for (const id of S.selected) if (!seen.has(id)) out.push(id);
+  return out;
+}
+
+/**
+ * Move the selected tabs into one new window (private ones into their own). Nothing closes, so no
+ * confirm. background.js does the work and focuses the new window, which usually dismisses the popup;
+ * the tab view stays and shows the result.
+ */
+async function moveSelected() {
+  if (!S.selected.size || S.busy) return;
+  const ids = selectedInOrder();
+  setBusy(true);
+  let res;
+  try {
+    res = await send({ type: 'moveTabs', ids });
+  } catch (e) {
+    setBusy(false);
+    toast(e.message, true);
+    return;
+  }
+  S.selected.clear();
+  await refresh();
+  setBusy(false);
+  toast(TT.moveLine(res), (res.failed || res.privateLeft || 0) > 0 || !(res.moved + res.reopened + res.private));
 }
 
 function closeGroup(key) {
@@ -989,6 +1026,7 @@ function bindEvents() {
   $('#btn-settings').addEventListener('click', openSettings);
   $('#btn-clear').addEventListener('click', () => { S.selected.clear(); renderAll(); });
   $('#btn-close').addEventListener('click', closeSelected);
+  $('#btn-move').addEventListener('click', moveSelected);
   $('#tg-private').addEventListener('click', () => toggleSetting('showPrivate'));
   $('#tg-near').addEventListener('click', () => toggleSetting('nearGrouped'));
   $('#tg-sort').addEventListener('click', () => {
