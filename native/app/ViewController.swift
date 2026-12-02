@@ -9,6 +9,11 @@
 //    - the version and build number.
 //  The page can ask to open Safari's extension settings, open a link, or remember a ticked step.
 //
+//  Update button: a copy installed by Build_and_Install.command carries TTManifest (the source's
+//  manifest.json) and TTUpdater (Update.command) in its Info.plist. The page is told the source's
+//  version (read when the window opens or comes to the front, or on Check) and can ask to run the
+//  updater, which opens in Terminal. Release downloads don't carry the keys: no Update button.
+//
 
 import Cocoa
 import SafariServices
@@ -33,6 +38,8 @@ final class ViewController: NSViewController, WKNavigationDelegate, WKScriptMess
             webView.loadFileURL(page, allowingReadAccessTo: root)
         }
         NotificationCenter.default.addObserver(self, selector: #selector(refresh),
+                                               name: NSApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(checkUpdate),
                                                name: NSApplication.didBecomeActiveNotification, object: nil)
     }
 
@@ -71,6 +78,30 @@ final class ViewController: NSViewController, WKNavigationDelegate, WKScriptMess
         ]
         send("setup", setup)
         refresh()
+        checkUpdate()
+    }
+
+    /// Where this copy was built from (nil for release downloads).
+    private var source: (manifest: URL, updater: URL)? {
+        let info = Bundle.main.infoDictionary ?? [:]
+        guard let m = info["TTManifest"] as? String, let u = info["TTUpdater"] as? String else { return nil }
+        return (URL(fileURLWithPath: m), URL(fileURLWithPath: u))
+    }
+
+    /// Reads the source's version from its manifest.json and tells the page.
+    @objc private func checkUpdate() {
+        guard pageReady else { return }
+        guard let src = source else { send("update", ["source": false]); return }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var latest: Any = NSNull()
+            if let data = try? Data(contentsOf: src.manifest),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let v = obj["version"] as? String, !v.isEmpty { latest = v }
+            let canRun = FileManager.default.fileExists(atPath: src.updater.path)
+            let payload: [String: Any] = ["source": true, "latest": latest, "canRun": canRun,
+                                          "folder": src.updater.deletingLastPathComponent().path]
+            DispatchQueue.main.async { self?.send("update", payload) }
+        }
     }
 
     @objc private func refresh() {
@@ -100,6 +131,15 @@ final class ViewController: NSViewController, WKNavigationDelegate, WKScriptMess
             if let s = body["url"] as? String, let url = URL(string: s), url.scheme == "https",
                url.host == "github.com" {
                 NSWorkspace.shared.open(url)
+            }
+        case "check-update":
+            checkUpdate()
+        case "run-update":
+            // Opens Update.command in Terminal: tests, rebuild, reinstall; Build_and_Install quits this app.
+            if let src = source, FileManager.default.fileExists(atPath: src.updater.path) {
+                NSWorkspace.shared.open(src.updater)
+            } else {
+                NSSound.beep()
             }
         case "save-steps":
             let steps = (body["steps"] as? [String] ?? []).filter { $0.count < 40 }.prefix(10)

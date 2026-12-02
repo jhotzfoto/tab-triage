@@ -1,6 +1,6 @@
 # Privacy
 
-Tab Triage keeps everything on your Mac. It has no servers, no accounts, no analytics and no tracking, and it never connects to the internet.
+Tab Triage keeps everything on your Mac. It has no servers, no accounts, no analytics and no tracking, and it never connects to the internet on its own. The one exception is yours to trigger: in a copy you built from a git clone, the app's **Update now** button runs `git pull` to fetch the latest code from GitHub.
 
 ## What it reads
 

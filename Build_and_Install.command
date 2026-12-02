@@ -150,6 +150,34 @@ if [ -n "$APP_PLIST" ]; then
   plutil -replace NSHumanReadableCopyright -string "© $(date +%Y) hotz." "$APP_PLIST" || true
 fi
 
+# Update button (app window): an installed build remembers where its source is, so the app can show
+# "Version x is available" and open Update.command. Reading that folder needs the app (not the
+# extension) outside the app sandbox, so this build turns the sandbox off for the app target only.
+# Release zips (NO_INSTALL) skip this: they stay sandboxed and only link to GitHub.
+UPDATER=""
+if [ -z "${NO_INSTALL:-}" ] && [ -n "$APP_PLIST" ] && [ -f "$HERE/Update.command" ]; then
+  plutil -replace TTManifest -string "$EXT/manifest.json" "$APP_PLIST"
+  plutil -replace TTUpdater -string "$HERE/Update.command" "$APP_PLIST"
+  python3 - "$PROJ/project.pbxproj" "$APP_NAME/Info.plist" <<'PYEOF' || die "Couldn't set up the Update button."
+import re, sys
+path, plist = sys.argv[1], sys.argv[2]
+text = open(path).read()
+hits = 0
+def fix(m):
+    global hits
+    block = m.group(0)
+    if 'INFOPLIST_FILE = "%s";' % plist not in block:
+        return block
+    hits += 1
+    return block.replace("ENABLE_APP_SANDBOX = YES;", "ENABLE_APP_SANDBOX = NO;")
+text = re.sub(r"buildSettings = \{.*?\n\t\t\t\};", fix, text, flags=re.S)
+if not hits:
+    sys.exit(1)
+open(path, "w").write(text)
+PYEOF
+  UPDATER=on
+fi
+
 SCHEME="$(xcodebuild -list -project "$PROJ" 2>/dev/null \
   | awk '/Schemes:/{f=1;next} f&&NF{sub(/^[ \t]+/,"");print}' | grep -vi 'extension' | head -1 || true)"
 [ -n "$SCHEME" ] || die "Couldn't find the app scheme in $PROJ."
@@ -181,6 +209,12 @@ set Signing > Team on both targets and press Cmd-R."
 BUILT="$(find "$DERIVED/Build/Products/Release" -maxdepth 1 -name '*.app' | head -1)"
 [ -n "$BUILT" ] || die "The build finished but no app came out."
 codesign --verify --deep --strict "$BUILT" || die "Signature check failed on the built app."
+# The extension must always stay sandboxed; with the Update button on, the app must not be.
+sandboxed() { codesign -d --entitlements - --xml "$1" 2>/dev/null | grep -q "com.apple.security.app-sandbox"; }
+sandboxed "$BUILT/Contents/PlugIns/$APP_NAME Extension.appex" || die "The extension came out without its sandbox."
+if [ -n "$UPDATER" ] && sandboxed "$BUILT"; then
+  note "Note: the app is still sandboxed, so its Update button can't read the source folder."
+fi
 ARCHS_OUT="$(lipo -archs "$BUILT/Contents/MacOS/$APP_NAME" 2>/dev/null || true)"
 case "$ARCHS_OUT" in *arm64*x86_64*|*x86_64*arm64*) note "Universal: $ARCHS_OUT" ;;
   *) die "Expected a universal app (arm64 + x86_64), got: ${ARCHS_OUT:-unknown}" ;; esac

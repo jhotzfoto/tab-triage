@@ -1332,6 +1332,61 @@ async function moves() {
   for (const d of doms) d.window.close();
 }
 
+async function appWindow() {
+  console.log('App window: Update button (jsdom)');
+  // native/ sits beside tests/ in both layouts (04_Build_Tools/ here, the repository root on GitHub).
+  const APP = path.join(__dirname, '..', 'native', 'app');
+  const html = fs.readFileSync(path.join(APP, 'Main.html'), 'utf8').replace(/<script[\s\S]*?<\/script>/g, '');
+  const posted = [];
+  const dom = new JSDOM(html, { runScripts: 'outside-only' });
+  dom.window.webkit = { messageHandlers: { controller: { postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))) } } };
+  dom.window.eval(fs.readFileSync(path.join(APP, 'Script.js'), 'utf8'));
+  const q = (sel) => dom.window.document.querySelector(sel);
+  const App = dom.window.TabTriageApp;
+  App.setup({ version: '2.1.0', build: '20261201.1', signed: true, steps: [] });
+
+  await test('version compare: 2.10.0 > 2.9.1 > 2.9 = 2.9.0', () => {
+    assert.strictEqual(App.isNewer('2.10.0', '2.9.1'), true);
+    assert.strictEqual(App.isNewer('2.9.1', '2.9'), true);
+    assert.strictEqual(App.isNewer('2.9.0', '2.9'), false);
+    assert.strictEqual(App.isNewer('2.1.0', '2.2.0'), false);
+  });
+
+  await test('release download (no source): no Update row, GitHub link stays', () => {
+    App.update({ source: false });
+    assert.ok(q('#update').classList.contains('hidden'));
+    assert.ok(!q('#releases-link').classList.contains('hidden'));
+  });
+
+  await test('source newer: "Version 2.2.0 is available", Update now runs the updater; GitHub link hidden', () => {
+    App.update({ source: true, latest: '2.2.0', canRun: true, folder: '/x/04_Build_Tools' });
+    assert.ok(!q('#update').classList.contains('hidden'));
+    assert.ok(q('#releases-link').classList.contains('hidden'));
+    assert.strictEqual(q('#update-text').textContent, 'Version 2.2.0 is available (you have 2.1.0).');
+    assert.strictEqual(q('#update-run').textContent, 'Update now');
+    q('#update-run').click();
+    assert.strictEqual(JSON.stringify(posted.at(-1)), JSON.stringify({ action: 'run-update' }));
+    assert.strictEqual(q('#update-run').disabled, true, 'no double start');
+  });
+
+  await test('same version: "Up to date", button reads Rebuild; Check asks the app again', () => {
+    App.update({ source: true, latest: '2.1.0', canRun: true });
+    assert.strictEqual(q('#update-text').textContent, 'Up to date (2.1.0).');
+    assert.strictEqual(q('#update-run').textContent, 'Rebuild');
+    assert.strictEqual(q('#update-run').disabled, false);
+    q('#update-check').click();
+    assert.strictEqual(JSON.stringify(posted.at(-1)), JSON.stringify({ action: 'check-update' }));
+  });
+
+  await test("source folder missing: button off, note names the folder", () => {
+    App.update({ source: true, latest: null, canRun: false, folder: '/Users/x/Gone/04_Build_Tools' });
+    assert.strictEqual(q('#update-run').disabled, true);
+    assert.strictEqual(q('#update-text').textContent, "Can't read the source folder's version.");
+    assert.ok(q('#update-note').textContent.includes('/Users/x/Gone/04_Build_Tools'));
+  });
+  dom.window.close();
+}
+
 (async () => {
   try {
     await unit();
@@ -1340,6 +1395,7 @@ async function moves() {
     await sessions();
     await memory();
     await moves();
+    await appWindow();
     console.log(`\n${passed} passed`);
     process.exit(0);
   } catch (e) {

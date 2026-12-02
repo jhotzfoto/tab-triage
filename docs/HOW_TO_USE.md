@@ -92,7 +92,8 @@ Starter folders: Shopping (Amazon, Electronics, Marketplaces, Stores), Work, AI,
 
 ## Updating
 
-Download the new version and run `Build_and_Install.command` again (or replace the prebuilt app). Your folders, settings and sessions stay: they live in Safari, not in the app.
+- **Built from source:** open **Tab Triage.app** and press **Update now** (it says **Rebuild** when you're already on the latest). It opens Terminal and runs `Update.command`: in a git clone it pulls the latest code from GitHub, runs the tests if Node is installed, then rebuilds and reinstalls. Tab Triage quits and reopens on the new version; your folders, settings and sessions stay in Safari. If the tests or the build fail, the installed copy is left as it was.
+- **Prebuilt download:** **Check for updates** in the app opens the newest release on GitHub.
 
 ## Known limits
 

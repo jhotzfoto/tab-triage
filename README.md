@@ -83,7 +83,7 @@ No. No servers, no analytics, no accounts. See [Privacy](PRIVACY.md).
 Apple charges developers a yearly fee to sign apps for the App Store or for download. Building it yourself (Option A) gets the same result for free.
 
 **How do I update?**
-Download the new version and run `Build_and_Install.command` again. Your folders, settings and sessions are kept in Safari, so they stay.
+Built it yourself from a git clone: open Tab Triage.app and press **Update now**. It pulls the latest code, runs the tests and rebuilds (`Update.command`). Downloaded the zip: download the new version and run `Build_and_Install.command` again. Either way your folders, settings and sessions stay in Safari.
 
 **How do I uninstall?**
 Safari > Settings > Extensions > untick Tab Triage, then drag Tab Triage.app from Applications to the Trash. This also removes your folders, settings and sessions.
@@ -102,6 +102,7 @@ Bugs and ideas: [open an issue](https://github.com/jhotzfoto/tab-triage/issues).
 | `native/` | The app's Swift side: the Usage handler and the guided-setup window. |
 | `tests/run.js` | Unit and end-to-end tests against a mocked Safari API (`Run_Tests.command`, needs Node). |
 | `Build_and_Install.command` | Generates the Xcode project with Apple's packager, builds a universal app and installs it. |
+| `Update.command` | What the app's Update button runs: `git pull` (in a clone), tests, then `Build_and_Install.command`. |
 
 Every push runs the tests; every `v*` tag builds the prebuilt app and attaches it to a release.
 

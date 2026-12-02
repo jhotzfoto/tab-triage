@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.0
+
+- **Update button** in the app window (copies built from source): shows when a newer version is in your source folder; **Update now** pulls the latest code (in a git clone), runs the tests, rebuilds and reopens Tab Triage. Builds from source turn the app sandbox off for the app (the Safari extension stays sandboxed) so it can read its source folder. Prebuilt downloads are unchanged and keep the Check for updates link.
+
 ## 2.1.0
 
 - **Move to new window:** tick tabs (or a whole site group) and move them into one new window together, in the list's order. Private tabs get their own private window; pinned tabs stay.
